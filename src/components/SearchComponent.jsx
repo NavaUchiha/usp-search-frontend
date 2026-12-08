@@ -24,6 +24,7 @@ import {
   RadioGroup,
   Radio,
   FormControlLabel,
+  Pagination,
 } from "@mui/material";
 import Masonry from "@mui/lab/Masonry";
 
@@ -53,6 +54,13 @@ const API_STYLE =
 //   "poetry"   -> BhaktiGanga search  (/searchPoetry)
 const MODE_PATH = { normal: "searchTemplate", semantic: "searchSemantic", poetry: "searchPoetry" };
 
+// Cards shown per page. Pagination is purely client-side: the backend returns
+// one fixed window of results per search, and we slice it here rather than
+// re-fetching, so paging costs no network round-trip and needs no API change.
+// 12 divides evenly by every Masonry column count (xs:1, sm:2, md:3), so no
+// page ends with a ragged final column at any viewport width.
+const PAGE_SIZE = 12;
+
 // Build the search URL for the configured style. Trailing slashes on apiBase
 // are normalized so ".", "", "http://host:8080" and "http://host:8080/" all
 // behave.
@@ -75,6 +83,13 @@ function SearchComponent() {
   // true from the moment a request is sent until the response lands — drives
   // the MUI Skeleton placeholders shown in place of the (not-yet-arrived) cards.
   const [loading, setLoading] = useState(false);
+  // 1-based current page of the already-fetched results.
+  const [page, setPage] = useState(1);
+  // Total documents Elasticsearch matched, which can exceed how many were
+  // actually returned. Surfaced in the summary line so the cap is visible.
+  const [totalHits, setTotalHits] = useState(0);
+  // Scroll anchor for the results area (see handlePageChange).
+  const resultsRef = useRef(null);
 
   const onSearchTextChangeHandler = (event) => {
     setSearchText(event.target.value);
@@ -91,9 +106,13 @@ function SearchComponent() {
     ) {
       setError("Please enter search query");
       setListOfWrappedArticles([]);
+      setTotalHits(0);
+      setPage(1);
       return;
     }
     setListOfWrappedArticles([]);
+    setTotalHits(0);
+    setPage(1);
     fetchResults(searchMode);
     setError(null);
   };
@@ -128,12 +147,22 @@ function SearchComponent() {
           );
         }
         setListOfWrappedArticles([]);
+        setTotalHits(0);
+        setPage(1);
         return;
       }
       setListOfWrappedArticles(data["listOfWrappedArticles"]);
+      setTotalHits(
+        typeof data["totalHits"] === "number"
+          ? data["totalHits"]
+          : (data["listOfWrappedArticles"] || []).length
+      );
+      setPage(1);
     } catch (err) {
       setError("Server is unreachable. Please contact administrator.");
       setListOfWrappedArticles([]);
+      setTotalHits(0);
+      setPage(1);
     } finally {
       // Always clear loading — success or failure — so skeletons never stick.
       setLoading(false);
@@ -157,6 +186,27 @@ function SearchComponent() {
   //     : [];
   //   return [...lyricsArticles, ...trackArticles];
   // };
+
+  // Derived paging values. `safePage` is clamped at render rather than synced
+  // in an effect: if a new search returns fewer results while the user sits on
+  // a high page, this yields a valid page instead of a blank grid.
+  const fetchedCount = listOfWrappedArticles.length;
+  const pageCount = Math.max(1, Math.ceil(fetchedCount / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const visibleArticles = listOfWrappedArticles.slice(
+    pageStart,
+    pageStart + PAGE_SIZE
+  );
+
+  const handlePageChange = (event, value) => {
+    setPage(value);
+    // Masonry recomputes column heights on every page change, so without this
+    // the viewport can be left mid-grid looking at an unrelated row.
+    if (resultsRef.current) {
+      resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   return (
     <React.Fragment>
@@ -230,7 +280,10 @@ function SearchComponent() {
                 row
                 aria-labelledby="search-mode-label"
                 value={searchMode}
-                onChange={(e) => setSearchMode(e.target.value)}
+                onChange={(e) => {
+                  setSearchMode(e.target.value);
+                  setPage(1);
+                }}
               >
                 <FormControlLabel value="normal" control={<Radio />} label="Normal" />
                 {/* Semantic mode hidden from UI (needs embed-service running).
@@ -242,8 +295,26 @@ function SearchComponent() {
             </FormControl>
           </Stack>
         </Stack>
-        <Stack justifyContent="center" alignItems="center" sx={{ mx: "5%" }}>
+        <Stack
+          ref={resultsRef}
+          justifyContent="center"
+          alignItems="center"
+          sx={{ mx: "5%" }}
+        >
           {error && <div> {error}</div>}
+          {!loading && fetchedCount > 0 && (
+            <Typography
+              variant="body2"
+              sx={{ alignSelf: "flex-start", mb: 2, color: "text.secondary" }}
+            >
+              {`Showing ${pageStart + 1}\u2013${
+                pageStart + visibleArticles.length
+              } of ${fetchedCount}`}
+              {totalHits > fetchedCount
+                ? ` (top ${fetchedCount} of ${totalHits} matches)`
+                : ""}
+            </Typography>
+          )}
           <Masonry columns={{ xs: 1, sm: 2, md: 3, lg: 3, xl: 3 }} spacing={3}>
             {loading
               ? // Placeholder cards while the request is in flight. Varied
@@ -265,7 +336,7 @@ function SearchComponent() {
                     />
                   </Box>
                 ))
-              : listOfWrappedArticles.map((wrappedArticle) => (
+              : visibleArticles.map((wrappedArticle) => (
                   <ArticleCard
                     key={wrappedArticle.article.masterId}
                     article={wrappedArticle.article}
@@ -274,6 +345,15 @@ function SearchComponent() {
                   />
                 ))}
           </Masonry>
+          {!loading && pageCount > 1 && (
+            <Pagination
+              count={pageCount}
+              page={safePage}
+              onChange={handlePageChange}
+              color="primary"
+              sx={{ mt: 3 }}
+            />
+          )}
         </Stack>
       </Container>
     </React.Fragment>
