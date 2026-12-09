@@ -67,6 +67,19 @@ const MODE_PATH = { normal: "searchTemplate", semantic: "searchSemantic", poetry
 // page ends with a ragged final column at any viewport width.
 const PAGE_SIZE = 12;
 
+// The index stores the monolith's language CODE (tblLanguage.languageCode),
+// not its name -- e.g. "ENG", not "English". Filtering keys off the raw stored
+// value; only the label is mapped, and anything unrecognised falls through to
+// the raw code so a new language still renders something sensible.
+const LANGUAGE_LABELS = {
+  ENG: "English",
+  HIN: "Hindi",
+  TAM: "Tamil",
+  MAM: "Malayalam",
+  TEL: "Telugu",
+};
+const languageLabel = (code) => LANGUAGE_LABELS[code] || code;
+
 // Build the search URL for the configured style. Trailing slashes on apiBase
 // are normalized so ".", "", "http://host:8080" and "http://host:8080/" all
 // behave.
@@ -355,7 +368,7 @@ function SearchComponent() {
             </FormControl>
           </Stack>
         </Stack>
-        {!loading && languageFacets.length > 1 && (
+        {!loading && fetchedCount > 0 && (
           <Accordion disableGutters sx={{ mx: "5%", mb: 2 }}>
             <AccordionSummary
               expandIcon={<ExpandMoreIcon />}
@@ -366,7 +379,9 @@ function SearchComponent() {
                 Advanced settings
                 {isAllSelected
                   ? ""
-                  : ` \u2014 ${effectiveSelection.join(", ")}`}
+                  : ` \u2014 ${effectiveSelection
+                      .map(languageLabel)
+                      .join(", ")}`}
               </Typography>
             </AccordionSummary>
             <AccordionDetails id="advanced-settings-content">
@@ -391,7 +406,7 @@ function SearchComponent() {
                           onChange={() => handleToggleLanguage(facet.language)}
                         />
                       }
-                      label={`${facet.language} (${facet.count})`}
+                      label={`${languageLabel(facet.language)} (${facet.count})`}
                     />
                   ))}
                 </FormGroup>
