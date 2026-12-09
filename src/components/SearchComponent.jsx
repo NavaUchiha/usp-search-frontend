@@ -2,6 +2,7 @@ import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import CssBaseline from "@mui/material/CssBaseline";
 import ClearTwoToneIcon from "@mui/icons-material/ClearTwoTone";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import InputAdornment from "@mui/material/InputAdornment";
 import TextField from "@mui/material/TextField";
 import ArticleCard from "./ArticleCard";
@@ -25,6 +26,11 @@ import {
   Radio,
   FormControlLabel,
   Pagination,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
+  Checkbox,
+  FormGroup,
 } from "@mui/material";
 import Masonry from "@mui/lab/Masonry";
 
@@ -90,6 +96,10 @@ function SearchComponent() {
   const [totalHits, setTotalHits] = useState(0);
   // Scroll anchor for the results area (see handlePageChange).
   const resultsRef = useRef(null);
+  // Languages the user has opted into, from Advanced settings. An EMPTY
+  // array means "All" -- one piece of state instead of a boolean plus a
+  // list that could contradict each other.
+  const [selectedLanguages, setSelectedLanguages] = useState([]);
 
   const onSearchTextChangeHandler = (event) => {
     setSearchText(event.target.value);
@@ -187,17 +197,67 @@ function SearchComponent() {
   //   return [...lyricsArticles, ...trackArticles];
   // };
 
-  // Derived paging values. `safePage` is clamped at render rather than synced
-  // in an effect: if a new search returns fewer results while the user sits on
-  // a high page, this yields a valid page instead of a blank grid.
+  // Language facets built from the results actually returned rather than a
+  // hardcoded list. So a checkbox can never yield zero results, no extra
+  // endpoint is needed, and whatever the index stores is exactly what the user
+  // sees -- no assumption about the stored spelling of a language name.
+  const languageFacets = React.useMemo(() => {
+    const counts = new Map();
+    listOfWrappedArticles.forEach((wrapped) => {
+      const language =
+        (wrapped.article && wrapped.article.language) || "Unspecified";
+      counts.set(language, (counts.get(language) || 0) + 1);
+    });
+    return Array.from(counts, ([language, count]) => ({ language, count })).sort(
+      (a, b) => b.count - a.count || a.language.localeCompare(b.language)
+    );
+  }, [listOfWrappedArticles]);
+
+  const availableLanguages = languageFacets.map((facet) => facet.language);
+  // Selections that no longer exist in the current result set are dropped here
+  // rather than in an effect (same approach as the page clamp below), so a
+  // sticky filter carried over from a previous search cannot leave the user
+  // looking at a permanently empty grid. It also makes an empty filtered set
+  // impossible: every selectable language has at least one result by
+  // construction.
+  const effectiveSelection = selectedLanguages.filter((language) =>
+    availableLanguages.includes(language)
+  );
+  const isAllSelected = effectiveSelection.length === 0;
+  const filteredArticles = isAllSelected
+    ? listOfWrappedArticles
+    : listOfWrappedArticles.filter((wrapped) =>
+        effectiveSelection.includes(
+          (wrapped.article && wrapped.article.language) || "Unspecified"
+        )
+      );
+
+  // Paging runs over the FILTERED set, so narrowing the language re-chunks the
+  // pager instead of leaving gaps on later pages.
   const fetchedCount = listOfWrappedArticles.length;
-  const pageCount = Math.max(1, Math.ceil(fetchedCount / PAGE_SIZE));
+  const filteredCount = filteredArticles.length;
+  const pageCount = Math.max(1, Math.ceil(filteredCount / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
   const pageStart = (safePage - 1) * PAGE_SIZE;
-  const visibleArticles = listOfWrappedArticles.slice(
+  const visibleArticles = filteredArticles.slice(
     pageStart,
     pageStart + PAGE_SIZE
   );
+
+  const handleSelectAllLanguages = () => {
+    setSelectedLanguages([]);
+    setPage(1);
+  };
+
+  const handleToggleLanguage = (language) => {
+    setSelectedLanguages((prev) =>
+      prev.includes(language)
+        ? prev.filter((entry) => entry !== language)
+        : [...prev, language]
+    );
+    // Any filter change invalidates the current page offset.
+    setPage(1);
+  };
 
   const handlePageChange = (event, value) => {
     setPage(value);
@@ -295,6 +355,50 @@ function SearchComponent() {
             </FormControl>
           </Stack>
         </Stack>
+        {!loading && languageFacets.length > 1 && (
+          <Accordion disableGutters sx={{ mx: "5%", mb: 2 }}>
+            <AccordionSummary
+              expandIcon={<ExpandMoreIcon />}
+              aria-controls="advanced-settings-content"
+              id="advanced-settings-header"
+            >
+              <Typography variant="body2">
+                Advanced settings
+                {isAllSelected
+                  ? ""
+                  : ` \u2014 ${effectiveSelection.join(", ")}`}
+              </Typography>
+            </AccordionSummary>
+            <AccordionDetails id="advanced-settings-content">
+              <FormControl component="fieldset">
+                <FormLabel component="legend">Language</FormLabel>
+                <FormGroup>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={isAllSelected}
+                        onChange={handleSelectAllLanguages}
+                      />
+                    }
+                    label={`All (${fetchedCount})`}
+                  />
+                  {languageFacets.map((facet) => (
+                    <FormControlLabel
+                      key={facet.language}
+                      control={
+                        <Checkbox
+                          checked={effectiveSelection.includes(facet.language)}
+                          onChange={() => handleToggleLanguage(facet.language)}
+                        />
+                      }
+                      label={`${facet.language} (${facet.count})`}
+                    />
+                  ))}
+                </FormGroup>
+              </FormControl>
+            </AccordionDetails>
+          </Accordion>
+        )}
         <Stack
           ref={resultsRef}
           justifyContent="center"
@@ -302,16 +406,17 @@ function SearchComponent() {
           sx={{ mx: "5%" }}
         >
           {error && <div> {error}</div>}
-          {!loading && fetchedCount > 0 && (
+          {!loading && filteredCount > 0 && (
             <Typography
               variant="body2"
               sx={{ alignSelf: "flex-start", mb: 2, color: "text.secondary" }}
             >
               {`Showing ${pageStart + 1}\u2013${
                 pageStart + visibleArticles.length
-              } of ${fetchedCount}`}
+              } of ${filteredCount}`}
+              {isAllSelected ? "" : ` (filtered from ${fetchedCount})`}
               {totalHits > fetchedCount
-                ? ` (top ${fetchedCount} of ${totalHits} matches)`
+                ? ` \u00b7 top ${fetchedCount} of ${totalHits} matches`
                 : ""}
             </Typography>
           )}
